@@ -1,11 +1,17 @@
 ---
 name: research
+version: 2.0.0
+author: Nigel Ye <nigelye@163.com>
 user-invocable: true
 allowed-tools: Read, Write, Glob, WebSearch, Task, AskUserQuestion
 description: 对目标话题进行初步调研，生成调研outline。用于学术调研、benchmark调研、技术选型等场景。
 ---
 
-# Research Skill - 初步调研
+# Research Skill - 初步调研（多对象横向矩阵入口）
+
+> **模式分流指引（重要）**：
+> - 若任务是**单一主体/品牌/公司/商业模式/尽调/专题的深度研究报告**，无需创建 `outline.yaml` 与 `fields.yaml`，请直接转入 `research-deep` 技能的 **Mode B（单主体深度研报模式）** 执行多路并行取证与成稿。
+> - 本技能专用于**多对象横向批量对比**（如学术综述、Benchmark 对比、技术选型、多竞品库建设），生成 `outline.yaml` 与 `fields.yaml` 供后续 `/research-deep`（Mode A）与 `/research-report` 使用。
 
 ## 触发方式
 `/research <topic>`

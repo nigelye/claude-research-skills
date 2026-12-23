@@ -1,100 +1,86 @@
 ---
 name: research-deep
+version: 2.0.0
+author: Nigel Ye <nigelye@163.com>
 user-invocable: true
-description: 读取调研outline，为每个item启动独立agent进行深度调研。禁用task output。
-allowed-tools: Bash, Read, Write, Glob, WebSearch, Task
+description: 深度研究技能（v2 双模式）：自动识别任务类型——(1) 单主体深度研报模式（品牌/公司/商业模式/尽调/行业专题，多Agent按维度并行取证+交叉核验+量化建模直接成稿）；(2) 多对象横向矩阵模式（读取outline.yaml为多个item并行调研输出结构化JSON）。当用户要求"深度研究"、"商业研究报告"、"尽调"或调用 /research-deep 时触发。
+allowed-tools: Bash, Read, Write, Glob, WebSearch, Task, AskUserQuestion
 ---
 
-# Research Deep - 深度调研
+# Research Deep v2 - 双模式深度研究技能
+
+> **Author**: Nigel Ye (`nigelye@163.com`)  
+> **Version**: 2.0.0
 
 ## 触发方式
-`/research-deep`
+- `/research-deep`
+- 用户要求“开启深度研究技能”、“做一份深度商业研究报告”、“深度调研某品牌/公司/行业/专题”
 
-## 执行流程
+---
 
-### Step 1: 自动定位Outline
-在当前工作目录查找 `*/outline.yaml` 文件，读取items列表、execution配置（含items_per_agent）。
+## Step 0: 自动模式路由（关键）
 
-### Step 2: 断点续传检查
-- 检查output_dir下已完成的JSON文件
-- 跳过已完成的items
+在启动调研前，先根据用户需求和当前工作目录自动判定模式（遵循第一性原理，不套冗余模板）：
 
-### Step 3: 分批执行
-- 按batch_size分批（完成一批需要得到用户同意才可进行下一批）
-- 每个agent负责items_per_agent个项目
-- 启动web-search-agent（后台并行，禁用task output）
+- **Mode A：多对象横向矩阵模式**
+  - **适用场景**：横向对比多个同类对象（如 5–50 个 AI 工具、模型 Benchmark、竞品库、论文列表），或当前工作目录已存在 `*/outline.yaml`。
+  - **核心输出**：`results/<item>.json` + 通过 `/research-report` 汇总。
+- **Mode B：单主体深度研报模式（商业/尽调/专题默认）**
+  - **适用场景**：聚焦**单一品牌、单一公司、单一商业模式、投资/加盟尽调、单一行业深度剖析**（如“拆解某连锁品牌商业模式与单店UE”）。
+  - **核心输出**：直接输出一份结构严谨、数据驱动、带量化模型与信源引用的完整 Markdown 深度研究报告（无需创建 `outline.yaml` / `fields.yaml` / 中间 JSON）。
 
-**参数获取**：
-- `{topic}`: outline.yaml中的topic字段
-- `{item_name}`: item的name字段
-- `{item_related_info}`: item的完整yaml内容（name + category + description等）
-- `{output_dir}`: outline.yaml中execution.output_dir（默认./results）
-- `{fields_path}`: {topic}/fields.yaml的绝对路径
-- `{output_path}`: {output_dir}/{item_name_slug}.json的绝对路径（slugify处理item_name：空格替换为_，移除特殊字符）
+> 若用户使用了 `/plan`，在正式启动并行 Agent 前，先输出简洁的研究计划（拆解子课题、取证方向、量化模型与交付路径）等待用户确认后再执行。
 
-**硬约束**：以下prompt必须严格复述，仅替换{xxx}中的变量，禁止改写结构或措辞。
+---
 
-**Prompt模板**：
-```python
-prompt = f"""## 任务
-调研 {item_related_info}，输出结构化JSON到 {output_path}
+## Mode B：单主体深度研报模式（核心流程）
 
-## 字段定义
-读取 {fields_path} 获取所有字段定义
+### B1. 课题正交拆解（3–5 路并行取证）
+将研究目标拆解为 3–5 个互不重叠、相互印证的专题维度，并**强制包含反方/风控取证维度**（防止报告沦为公关软文）。以商业/品牌研究为例的标准四路拆解：
+1. **主体与基本盘（Corporate & Expansion）**：工商主体、股权/商标权属、起源地/时间线冲突厘清、规模与分布（多口径比对）、组织架构与商业合作/加盟条款、合规备案核查。
+2. **运营与真实舆论（Operations & Ground Truth）**：产品/SOP/供应链实操逻辑、成本重构机制、流量裂变路径；**强制检索反方信源**（小红书/大众点评差评、黑猫投诉、监管/司法公示、从业者/加盟商真实吐槽）。
+3. **量化参数与行业基准（Unit Economics & Benchmarks）**：公开披露的财务/单店线索 + 同期上游原料/人工/租金/渠道扣点等**B端行业客观基准**（明确区分“主体公开数据”与“行业基准”）。
+4. **格局与周期研判（Competition & Sustainability）**：竞品矩阵对比、需求迁移机制、同质化抄袭/价格战现状、护城河检验、上游大宗周期与长期天花板。
 
-## 输出要求
-1. 按fields.yaml定义的字段输出JSON
-2. 不确定的字段值标注[不确定]
-3. JSON末尾添加uncertain数组，列出所有不确定的字段名
-4. 所有字段值必须使用中文输出（调研过程可用英文，但最终JSON值为中文）
+### B2. 多 Agent 并行取证
+- 并行启动 3–5 个 `web-search-agent` 分别负责各专题（后台异步执行，无需轮询）。
+- **给每个子 Agent 的强制约束**：
+  1. 严禁虚构任何数字、案例或投诉；查不到或无记录必须如实写明“公开渠道未检索到”。
+  2. 遇到多方口径冲突（如发源地说法不一、门店数差异、招商口径与媒体实探不符）必须显式列出冲突点。
+  3. 每项核心事实与数据必须附带原始可查证 URL。
 
-## 输出路径
-{output_path}
+### B3. 主控交叉核验与量化建模（关键增值环节）
+全部子 Agent 返回后，主 Agent 执行三项核心处理：
+1. **三层事实分级**：
+   - **公开可查证事实**：工商、商标、官方财报/监管公示、主流权威媒体报道；
+   - **冲突与信息缺口**：显式披露未核实项或尽调风险点（用 Callout 提示）；
+   - **行业估算模型**：凡涉及未公开的财务/UE测算，必须明确标注为「行业估算模型」并列出核心假设前提。
+2. **去水分与自洽校验**：用 B 端原料/成本基准反推品牌/招商端宣称的毛利与回本周期，揭露隐藏的成本结构与假设前提。
+3. **双情景 + 敏感性压力测试**（商业/财务类必做）：
+   - 构建**双情景模型**（如：爆火期 vs 平稳期 / 乐观 vs 基准）；
+   - 测算**盈亏平衡点（BEP）**与**核心变量敏感性**（如原料涨价 5%、单量下滑 30% 或季节性断崖时的利润冲击）。
 
-## 验证
-完成JSON输出后，运行验证脚本确保字段完整覆盖：
-python ~/.claude/skills/research/validate_json.py -f {fields_path} -j {output_path}
-验证通过后才算完成任务。
-"""
-```
+### B4. 结构化成稿交付
+直接输出至用户指定路径（默认当前工作区 `<研究对象>深度研究报告.md`），标准结构：
+1. **核心结论摘要（Executive Summary）**：3–5 条直击决策的核心判断，砍掉废话。
+2. **多级模块正文**：配合 Markdown 对比表格（主体核查表、竞品矩阵表、BOM 成本拆分表、双情景 UE 测算表、护城河对比表）。
+3. **风险评估与实操决策建议**：分角色（如投资者/加盟商/竞品/品牌方）给出可执行建议。
+4. **参考信源汇总**：按维度归类列出可查证信息来源。
 
-**One-shot示例**（假设调研GitHub Copilot）：
-```
-## 任务
-调研 name: GitHub Copilot
-category: 国际产品
-description: Microsoft/GitHub开发，首个主流AI编程助手，市场份额约40%，输出结构化JSON到 {project_dir}/results/GitHub_Copilot.json
+---
 
-## 字段定义
-读取 {project_dir}/fields.yaml 获取所有字段定义
+## Mode A：多对象横向矩阵模式（兼容旧工作流）
 
-## 输出要求
-1. 按fields.yaml定义的字段输出JSON
-2. 不确定的字段值标注[不确定]
-3. JSON末尾添加uncertain数组，列出所有不确定的字段名
-4. 所有字段值必须使用中文输出（调研过程可用英文，但最终JSON值为中文）
+### A1. 自动定位 Outline
+在当前工作目录查找 `*/outline.yaml` 文件，读取 `items` 列表与 `execution` 配置（`batch_size`、`items_per_agent`、`output_dir`）。
 
-## 输出路径
-{project_dir}/results/GitHub_Copilot.json
+### A2. 断点续传检查
+检查 `output_dir` 下已完成的 JSON 文件，跳过已完成项。
 
-## 验证
-完成JSON输出后，运行验证脚本确保字段完整覆盖：
-python ~/.claude/skills/research/validate_json.py -f {project_dir}/fields.yaml -j {project_dir}/results/GitHub_Copilot.json
-验证通过后才算完成任务。
-```
+### A3. 分批并行执行
+按 `batch_size` 分批启动 `web-search-agent`（后台并行），每个 Agent 负责 `items_per_agent` 个对象，按 `fields.yaml` 字段定义输出中文 JSON 至 `{output_path}`：
+- 不确定字段标注 `[不确定]` 并写入末尾 `uncertain` 数组；
+- 输出后检查 JSON 字段是否完整覆盖 `fields.yaml`（优先使用当前技能目录或项目内的 `validate_json.py`，若无脚本则由 Agent 自检字段完整性，不硬编码旧环境路径）。
 
-### Step 4: 等待与监控
-- 等待当前批次完成
-- 启动下一批
-- 显示进度
-
-### Step 5: 汇总报告
-全部完成后输出：
-- 完成数量
-- 失败/不确定标记的items
-- 输出目录
-
-## Agent配置
-- 后台执行: 是
-- Task Output: 禁用（agent完成时有明确输出文件）
-- 断点续传: 是
+### A4. 汇总交付
+全部批次完成后汇报完成数量、含不确定标记的 items 及输出目录，提示用户可运行 `/research-report` 汇总成 Markdown 报告。
